@@ -23,10 +23,7 @@ pub(crate) fn render_tab_bar(
         .collect::<Vec<_>>();
     let desired_widths = tabs
         .iter()
-        .map(|tab| {
-            let label = tab_label(tab);
-            display_width(&label).saturating_add(4).max(MIN_TAB_WIDTH)
-        })
+        .map(|tab| tab_desired_width(tab, config))
         .collect::<Vec<_>>();
     let content = tab_bar_content_area(snapshot, area);
     let mouse_chrome = config.mouse_capture;
@@ -92,7 +89,7 @@ pub(crate) fn render_tab_bar(
     let mut first_visible = None;
     let mut last_visible = None;
     for (index, tab) in tabs.iter().enumerate().skip(*tab_scroll) {
-        let name = tab_label(tab);
+        let name = tab_label(tab, config);
         let desired = desired_widths[index];
         let remaining = tab_right.saturating_sub(x);
         let width = desired.min(remaining);
@@ -100,7 +97,14 @@ pub(crate) fn render_tab_bar(
             break;
         }
         let rect = Rect::new(x, area.y, width, 1);
-        let style = if tab.focused {
+        let style = if config.tab_flat {
+            let fg = if tab.focused {
+                config.tab_active_fg.unwrap_or(palette.accent)
+            } else {
+                config.tab_inactive_fg.unwrap_or(palette.overlay0)
+            };
+            Style::default().fg(fg)
+        } else if tab.focused {
             let base = Style::default()
                 .fg(palette.accent_foreground())
                 .bg(palette.accent);
@@ -114,15 +118,51 @@ pub(crate) fn render_tab_bar(
         } else {
             Style::default().fg(palette.overlay0).bg(palette.surface0)
         };
-        let padding = width.saturating_sub(display_width(&name));
-        let left = padding / 2;
-        let text = format!(
-            "{empty:left$}{name}{empty:right_padding$}",
-            empty = "",
-            left = left as usize,
-            right_padding = padding.saturating_sub(left) as usize,
-        );
-        put_text(buffer, rect.x, rect.y, rect.width, &text, style);
+        let dot_width = if config.tab_status_dot { 2 } else { 0 };
+        if config.tab_flat {
+            // Flat tabs start at the left edge and keep the gap as trailing space.
+            if config.tab_status_dot {
+                let dot = format!(
+                    "{} ",
+                    status_icon(tab.agent_status, config.status_indicators)
+                );
+                put_text(
+                    buffer,
+                    rect.x,
+                    rect.y,
+                    dot_width.min(rect.width),
+                    &dot,
+                    Style::default().fg(status_color(tab.agent_status, palette)),
+                );
+            }
+            let text_x = rect.x.saturating_add(dot_width);
+            put_text(
+                buffer,
+                text_x,
+                rect.y,
+                rect.width.saturating_sub(dot_width),
+                &name,
+                style,
+            );
+        } else {
+            let name = if config.tab_status_dot {
+                format!(
+                    "{} {name}",
+                    status_icon(tab.agent_status, config.status_indicators)
+                )
+            } else {
+                name
+            };
+            let padding = width.saturating_sub(display_width(&name));
+            let left = padding / 2;
+            let text = format!(
+                "{empty:left$}{name}{empty:right_padding$}",
+                empty = "",
+                left = left as usize,
+                right_padding = padding.saturating_sub(left) as usize,
+            );
+            put_text(buffer, rect.x, rect.y, rect.width, &text, style);
+        }
         hits.tabs.push((rect, tab.tab_id.clone()));
         first_visible.get_or_insert(index);
         last_visible = Some(index);
@@ -159,10 +199,16 @@ pub(crate) fn render_tab_bar(
             1,
         );
     } else if mouse_chrome {
+        // Flat tabs already pad each label, so pull "+" back to keep the gap equal to tab_gap.
+        let plus_x = if config.tab_flat {
+            x.saturating_sub(config.tab_gap.saturating_sub(1))
+        } else {
+            x
+        };
         hits.new_tab = Rect::new(
-            x.min(content.right()),
+            plus_x.min(content.right()),
             area.y,
-            content.right().saturating_sub(x).min(NEW_TAB_WIDTH),
+            content.right().saturating_sub(plus_x).min(NEW_TAB_WIDTH),
             1,
         );
     }
@@ -371,17 +417,55 @@ fn max_tab_scroll(widths: &[u16], available: u16) -> usize {
     start
 }
 
-fn tab_label(tab: &ClientShellTab) -> String {
-    if tab.zoomed {
-        format!("{} Z", tab.label)
+fn tab_label(tab: &ClientShellTab, config: &ClientShellConfig) -> String {
+    let label = if config.tab_status_dot {
+        strip_status_mark(&tab.label)
     } else {
-        tab.label.clone()
+        &tab.label
+    };
+    if tab.zoomed {
+        format!("{label} Z")
+    } else {
+        label.to_string()
+    }
+}
+
+/// Drops a leading status mark such as `◐ ` that a naming plugin may add.
+fn strip_status_mark(label: &str) -> &str {
+    let mut chars = label.chars();
+    match (chars.next(), chars.next()) {
+        (Some(mark @ ('◉' | '◐' | '●' | '○' | '✓' | '×')), Some(' ')) => {
+            &label[mark.len_utf8() + 1..]
+        }
+        _ => label,
+    }
+}
+
+fn tab_desired_width(tab: &ClientShellTab, config: &ClientShellConfig) -> u16 {
+    let text_width = display_width(&tab_label(tab, config));
+    if config.tab_flat {
+        let dot = if config.tab_status_dot { 2 } else { 0 };
+        text_width
+            .saturating_add(dot)
+            .saturating_add(config.tab_gap.saturating_sub(1))
+            .max(MIN_TAB_WIDTH.min(text_width.saturating_add(dot)))
+    } else {
+        let dot = if config.tab_status_dot { 2 } else { 0 };
+        text_width.saturating_add(4 + dot).max(MIN_TAB_WIDTH)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::max_tab_scroll;
+    use super::{max_tab_scroll, strip_status_mark};
+
+    #[test]
+    fn strips_only_a_leading_status_mark() {
+        assert_eq!(strip_status_mark("◐ Explore Herdr"), "Explore Herdr");
+        assert_eq!(strip_status_mark("◉ idle chat"), "idle chat");
+        assert_eq!(strip_status_mark("Explore ◐ Herdr"), "Explore ◐ Herdr");
+        assert_eq!(strip_status_mark("●notspaced"), "●notspaced");
+    }
 
     #[test]
     fn trailing_scroll_limit_accounts_for_full_widths_and_separators() {

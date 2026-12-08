@@ -113,15 +113,13 @@ pub(super) fn render_agent_panel_header(
         area.x,
         area.y + 1,
         area.width,
-        " agents",
+        " Agents",
         Style::default()
             .fg(config.palette.overlay0)
             .add_modifier(Modifier::BOLD),
     );
-    let sort_label = agent_view_label.unwrap_or(match config.agent_panel_sort {
-        crate::config::AgentPanelSortConfig::Spaces => "grouped",
-        crate::config::AgentPanelSortConfig::Priority => "priority",
-    });
+    // The sort toggle label is hidden; a plugin agent view label still shows.
+    let sort_label = agent_view_label.unwrap_or("");
     let sort_width = display_width(sort_label).min(area.width as usize) as u16;
     let sort_rect = Rect::new(
         area.right().saturating_sub(sort_width),
@@ -354,7 +352,12 @@ pub(super) fn render_agent_row(
         row.rows.clone()
     };
     for (index, tokens) in rows.iter().take(rect.height as usize).enumerate() {
-        let indent = if index == 0 { 1 } else { 3 };
+        // Only an icon-less first line (a group header) sits at column 1, so every
+        // agent line lines up whether or not a header precedes it.
+        let has_icon = tokens
+            .iter()
+            .any(|token| matches!(token.kind, crate::ui::ResolvedTokenKind::StateIcon));
+        let indent = if index == 0 && !has_icon { 1 } else { 3 };
         let mut spans = vec![ratatui::text::Span::raw(" ".repeat(indent))];
         spans.extend(crate::ui::resolved_token_spans(
             tokens,

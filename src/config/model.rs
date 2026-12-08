@@ -982,6 +982,16 @@ pub struct UiConfig {
     pub show_agent_labels_on_pane_borders: bool,
     /// Hide the tab row when the workspace has one tab. Default: false.
     pub hide_tab_bar_when_single_tab: bool,
+    /// Draw tabs without a background fill or padding. Default: false.
+    pub tab_flat: bool,
+    /// Draw a status dot before each tab title. Default: false.
+    pub tab_status_dot: bool,
+    /// Columns between tabs. Default: 1.
+    pub tab_gap: u16,
+    /// Active tab text colour (hex or named); empty keeps the theme default.
+    pub tab_active_fg: String,
+    /// Inactive tab text colour (hex or named); empty keeps the theme default.
+    pub tab_inactive_fg: String,
     /// Desktop tab row placement. Default: top.
     pub tab_bar_position: TabBarPositionConfig,
     /// Ordered entries shown at the right edge of the desktop tab row. Empty by default.
@@ -1219,6 +1229,11 @@ impl Default for UiConfig {
             pane_gaps: true,
             show_agent_labels_on_pane_borders: false,
             hide_tab_bar_when_single_tab: false,
+            tab_flat: false,
+            tab_status_dot: false,
+            tab_gap: 1,
+            tab_active_fg: String::new(),
+            tab_inactive_fg: String::new(),
             tab_bar_position: TabBarPositionConfig::Top,
             tab_bar_right: Vec::new(),
             tab_bar_right_separator: " ".into(),

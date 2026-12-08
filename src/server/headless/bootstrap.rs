@@ -99,6 +99,7 @@ pub fn run_server() -> io::Result<()> {
         server.run().await
     });
 
+    crate::pane::wait_for_pending_pane_shutdowns(Duration::from_secs(2));
     rt.shutdown_timeout(Duration::from_millis(100));
     crate::logging::shutdown("server");
     result

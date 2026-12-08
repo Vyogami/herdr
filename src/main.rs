@@ -315,6 +315,19 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # New tabs can still be created with the configured keybinding.
 # hide_tab_bar_when_single_tab = false
 
+# Draw tabs without a background fill or padding.
+# tab_flat = false
+
+# Draw a status dot (same glyphs and colours as status_indicators) before each tab title.
+# tab_status_dot = false
+
+# Columns between tabs.
+# tab_gap = 1
+
+# Tab text colours (hex or named). Empty keeps the theme colours.
+# tab_active_fg = ""
+# tab_inactive_fg = ""
+
 # Desktop tab row placement: "top" or "bottom".
 # tab_bar_position = "top"
 

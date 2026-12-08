@@ -1758,6 +1758,19 @@ pub enum WheelRouting {
     AlternateScroll,
 }
 
+/// Pane shutdowns still escalating in the background; the server waits for
+/// them on exit so stubborn processes are not orphaned.
+static PENDING_PANE_SHUTDOWNS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn wait_for_pending_pane_shutdowns(timeout: std::time::Duration) {
+    let deadline = std::time::Instant::now() + timeout;
+    while PENDING_PANE_SHUTDOWNS.load(Ordering::Acquire) > 0 && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 impl Drop for PaneRuntime {
     fn drop(&mut self) {
         // Abort detection task immediately and terminate the owned session.
@@ -1766,13 +1779,33 @@ impl Drop for PaneRuntime {
             handle.abort();
         }
         self.compression.abort();
+        // Capture the session before the PTY closes so a reaped shell or a
+        // reused pid cannot change which processes the escalation targets.
+        let child_pid = self.child_pid.load(Ordering::Acquire);
+        let pids = if self.preserve_processes_on_drop {
+            Vec::new()
+        } else {
+            capture_session_pids(child_pid)
+        };
         self.io.shutdown();
         if !self.preserve_processes_on_drop {
-            shutdown_pane_processes(
-                self.pane_id,
-                self.child_pid.load(Ordering::Acquire),
-                self.child_wait_completed.as_deref(),
+            // Run the HUP/TERM/KILL escalation off the UI thread so closing a pane
+            // is instant even when its processes ignore signals.
+            let pane_id = self.pane_id;
+            let child_wait_completed = self.child_wait_completed.clone();
+            PENDING_PANE_SHUTDOWNS.fetch_add(1, Ordering::AcqRel);
+            let spawned = crate::thread_spawn::spawn_named_with(
+                "pane-shutdown",
+                (pids, child_wait_completed),
+                move |(pids, flag)| {
+                    escalate_pane_shutdown(pane_id, child_pid, pids, flag.as_deref());
+                    PENDING_PANE_SHUTDOWNS.fetch_sub(1, Ordering::AcqRel);
+                },
             );
+            if let Err(((pids, flag), _)) = spawned {
+                escalate_pane_shutdown(pane_id, child_pid, pids, flag.as_deref());
+                PENDING_PANE_SHUTDOWNS.fetch_sub(1, Ordering::AcqRel);
+            }
         }
     }
 }
@@ -1821,16 +1854,36 @@ fn shutdown_pane_processes(
     child_pid: u32,
     child_wait_completed: Option<&AtomicBool>,
 ) {
-    if child_pid == 0 {
-        return;
-    }
+    escalate_pane_shutdown(
+        pane_id,
+        child_pid,
+        capture_session_pids(child_pid),
+        child_wait_completed,
+    );
+}
 
+fn capture_session_pids(child_pid: u32) -> Vec<u32> {
+    if child_pid == 0 {
+        return Vec::new();
+    }
     let mut pids = crate::platform::session_processes(child_pid);
     if pids.is_empty() {
         pids.push(child_pid);
     }
     pids.sort_unstable();
     pids.dedup();
+    pids
+}
+
+fn escalate_pane_shutdown(
+    pane_id: PaneId,
+    child_pid: u32,
+    pids: Vec<u32>,
+    child_wait_completed: Option<&AtomicBool>,
+) {
+    if child_pid == 0 || pids.is_empty() {
+        return;
+    }
 
     for (signal, grace) in [
         (

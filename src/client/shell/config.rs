@@ -132,6 +132,11 @@ impl ClientShellState {
     }
 }
 
+fn optional_color(value: &str) -> Option<ratatui::style::Color> {
+    let value = value.trim();
+    (!value.is_empty()).then(|| crate::config::parse_color(value))
+}
+
 impl ClientShellConfig {
     pub(crate) fn from_config(config: &Config) -> Self {
         let theme_runtime = crate::app::client_theme_runtime_from_config(config);
@@ -144,6 +149,11 @@ impl ClientShellConfig {
             mobile_width_threshold: config.ui.mobile_width_threshold,
             tab_bar_position: config.ui.tab_bar_position,
             hide_tab_bar_when_single_tab: config.ui.hide_tab_bar_when_single_tab,
+            tab_flat: config.ui.tab_flat,
+            tab_status_dot: config.ui.tab_status_dot,
+            tab_gap: config.ui.tab_gap.max(1),
+            tab_active_fg: optional_color(&config.ui.tab_active_fg),
+            tab_inactive_fg: optional_color(&config.ui.tab_inactive_fg),
             spaces: config.ui.sidebar.spaces.clone(),
             agents: config.ui.sidebar.agents.clone(),
             agent_panel_sort: config.ui.agent_panel_sort,
@@ -371,6 +381,11 @@ impl ClientShellConfig {
                 self.mobile_width_threshold = ui.mobile_width_threshold;
                 self.tab_bar_position = ui.tab_bar_position;
                 self.hide_tab_bar_when_single_tab = ui.hide_tab_bar_when_single_tab;
+                self.tab_flat = ui.tab_flat;
+                self.tab_status_dot = ui.tab_status_dot;
+                self.tab_gap = ui.tab_gap.max(1);
+                self.tab_active_fg = optional_color(&ui.tab_active_fg);
+                self.tab_inactive_fg = optional_color(&ui.tab_inactive_fg);
                 self.spaces = ui.sidebar.spaces.clone();
                 self.agents = ui.sidebar.agents.clone();
                 self.agent_panel_sort = ui.agent_panel_sort;
