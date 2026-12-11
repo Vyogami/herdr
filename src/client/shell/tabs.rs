@@ -69,14 +69,16 @@ pub(crate) fn render_tab_bar(
             hits.tab_scroll_left.x,
             content.y,
             hits.tab_scroll_left.width,
-            " < ",
-            Style::default()
-                .fg(if *tab_scroll > 0 {
+            &scroll_label(&config.tab_scroll_left_icon, "<"),
+            scroll_style(
+                config,
+                palette,
+                if *tab_scroll > 0 {
                     palette.overlay1
                 } else {
                     palette.overlay0
-                })
-                .bg(palette.surface0),
+                },
+            ),
         );
         x = hits.tab_scroll_left.right();
         content
@@ -122,10 +124,7 @@ pub(crate) fn render_tab_bar(
         if config.tab_flat {
             // Flat tabs start at the left edge and keep the gap as trailing space.
             if config.tab_status_dot {
-                let dot = format!(
-                    "{} ",
-                    status_icon(tab.agent_status, config.status_indicators)
-                );
+                let dot = format!("{} ", tab_dot_icon(tab.agent_status, config));
                 put_text(
                     buffer,
                     rect.x,
@@ -146,10 +145,7 @@ pub(crate) fn render_tab_bar(
             );
         } else {
             let name = if config.tab_status_dot {
-                format!(
-                    "{} {name}",
-                    status_icon(tab.agent_status, config.status_indicators)
-                )
+                format!("{} {name}", tab_dot_icon(tab.agent_status, config))
             } else {
                 name
             };
@@ -180,14 +176,16 @@ pub(crate) fn render_tab_bar(
             hits.tab_scroll_right.x,
             area.y,
             hits.tab_scroll_right.width,
-            " > ",
-            Style::default()
-                .fg(if can_scroll_right {
+            &scroll_label(&config.tab_scroll_right_icon, ">"),
+            scroll_style(
+                config,
+                palette,
+                if can_scroll_right {
                     palette.overlay1
                 } else {
                     palette.overlay0
-                })
-                .bg(palette.surface0),
+                },
+            ),
         );
         hits.new_tab = Rect::new(
             hits.tab_scroll_right.right(),
@@ -417,16 +415,63 @@ fn max_tab_scroll(widths: &[u16], available: u16) -> usize {
     start
 }
 
+fn scroll_label(icon: &str, fallback: &str) -> String {
+    format!(" {} ", if icon.is_empty() { fallback } else { icon })
+}
+
+fn scroll_style(config: &ClientShellConfig, palette: &Palette, fg: ratatui::style::Color) -> Style {
+    let style = Style::default().fg(fg);
+    if config.tab_flat {
+        style
+    } else {
+        style.bg(palette.surface0)
+    }
+}
+
+fn tab_dot_icon<'a>(
+    status: crate::api::schema::AgentStatus,
+    config: &'a ClientShellConfig,
+) -> &'a str {
+    if status == crate::api::schema::AgentStatus::Unknown && !config.tab_no_agent_icon.is_empty() {
+        &config.tab_no_agent_icon
+    } else {
+        status_icon(status, config.status_indicators)
+    }
+}
+
 fn tab_label(tab: &ClientShellTab, config: &ClientShellConfig) -> String {
     let label = if config.tab_status_dot {
         strip_status_mark(&tab.label)
     } else {
         &tab.label
     };
+    let label = strip_affixes(label, &config.tab_strip_prefixes, &config.tab_strip_suffixes);
     if tab.zoomed {
         format!("{label} Z")
     } else {
         label.to_string()
+    }
+}
+
+/// Removes the first matching prefix and suffix; a label never shrinks to nothing.
+fn strip_affixes<'a>(label: &'a str, prefixes: &[String], suffixes: &[String]) -> &'a str {
+    let mut out = label;
+    if let Some(rest) = prefixes
+        .iter()
+        .find_map(|p| out.strip_prefix(p.as_str()).filter(|_| !p.is_empty()))
+    {
+        out = rest;
+    }
+    if let Some(rest) = suffixes
+        .iter()
+        .find_map(|s| out.strip_suffix(s.as_str()).filter(|_| !s.is_empty()))
+    {
+        out = rest;
+    }
+    if out.trim().is_empty() {
+        label
+    } else {
+        out
     }
 }
 
@@ -457,7 +502,7 @@ fn tab_desired_width(tab: &ClientShellTab, config: &ClientShellConfig) -> u16 {
 
 #[cfg(test)]
 mod tests {
-    use super::{max_tab_scroll, strip_status_mark};
+    use super::{max_tab_scroll, strip_affixes, strip_status_mark};
 
     #[test]
     fn strips_only_a_leading_status_mark() {
@@ -465,6 +510,22 @@ mod tests {
         assert_eq!(strip_status_mark("◉ idle chat"), "idle chat");
         assert_eq!(strip_status_mark("Explore ◐ Herdr"), "Explore ◐ Herdr");
         assert_eq!(strip_status_mark("●notspaced"), "●notspaced");
+    }
+
+    #[test]
+    fn strips_first_matching_affix_but_never_everything() {
+        let suffixes = vec![" - GitHub Copilot".to_string(), " - GitHub".to_string()];
+        let prefixes = vec!["repo: ".to_string()];
+        assert_eq!(
+            strip_affixes("repo: Explore Herdr - GitHub", &prefixes, &suffixes),
+            "Explore Herdr"
+        );
+        assert_eq!(
+            strip_affixes("Explore - GitHub Copilot", &[], &suffixes),
+            "Explore"
+        );
+        assert_eq!(strip_affixes(" - GitHub", &[], &suffixes), " - GitHub");
+        assert_eq!(strip_affixes("plain", &[], &[]), "plain");
     }
 
     #[test]

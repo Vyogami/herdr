@@ -49,6 +49,7 @@ pub(super) fn render_expanded(
     endpoints: &[ClientShellEndpoint],
     active_endpoint_id: &ClientEndpointId,
     config: &ClientShellConfig,
+    collapsed: &super::agent_sidebar::CollapsedAgentSpaces,
     agent_scroll: &mut usize,
     hits: &mut ShellHitMap,
 ) {
@@ -61,7 +62,7 @@ pub(super) fn render_expanded(
     ) {
         return;
     }
-    let rows = agent_rows(endpoints, active_endpoint_id, config);
+    let rows = collapse_rows(agent_rows(endpoints, active_endpoint_id, config), collapsed);
     super::agent_sidebar::render_agent_list(
         buffer,
         area,
@@ -72,7 +73,15 @@ pub(super) fn render_expanded(
         hits,
         |row| row.agent.rows.len(),
         |buffer, rect, row, hits| {
+            super::agent_sidebar::push_space_hit(hits, rect, &row.endpoint_id, &row.agent);
             super::agent_sidebar::render_agent_row(buffer, rect, &row.agent, config);
+            super::agent_sidebar::draw_space_chevron(
+                buffer,
+                rect,
+                &row.agent,
+                collapsed.contains(&(row.endpoint_id.clone(), row.agent.workspace_id.clone())),
+                config,
+            );
             if row.stale {
                 buffer.set_style(
                     rect,
@@ -88,6 +97,18 @@ pub(super) fn render_expanded(
 }
 
 impl ClientShellState {
+    pub(super) fn visible_endpoint_agents(
+        &self,
+    ) -> std::collections::HashSet<(ClientEndpointId, String)> {
+        collapse_rows(
+            agent_rows(&self.endpoints, &self.active_endpoint_id, &self.config),
+            &self.collapsed_agent_spaces,
+        )
+        .into_iter()
+        .map(|row| (row.endpoint_id, row.agent.pane_id))
+        .collect()
+    }
+
     pub(super) fn reveal_endpoint_agent(
         &mut self,
         endpoint_id: &ClientEndpointId,
@@ -97,10 +118,22 @@ impl ClientShellState {
         if body_height == 0 {
             return;
         }
-        let rows = agent_rows(&self.endpoints, &self.active_endpoint_id, &self.config);
+        let all = agent_rows(&self.endpoints, &self.active_endpoint_id, &self.config);
+        let space = all
+            .iter()
+            .find(|row| &row.endpoint_id == endpoint_id && row.agent.pane_id == pane_id)
+            .map(|row| (row.endpoint_id.clone(), row.agent.workspace_id.clone()));
+        let rows = collapse_rows(all, &self.collapsed_agent_spaces);
+        // A hidden agent is revealed through its space's remaining header row.
         let Some(target) = rows
             .iter()
             .position(|row| &row.endpoint_id == endpoint_id && row.agent.pane_id == pane_id)
+            .or_else(|| {
+                let (endpoint, workspace) = space?;
+                rows.iter().position(|row| {
+                    row.endpoint_id == endpoint && row.agent.workspace_id == workspace
+                })
+            })
         else {
             return;
         };
@@ -127,6 +160,18 @@ struct EndpointAgentRow {
     machine_label: String,
     stale: bool,
     agent: super::agent_sidebar::AgentRow,
+}
+
+fn collapse_rows(
+    rows: Vec<EndpointAgentRow>,
+    collapsed: &super::agent_sidebar::CollapsedAgentSpaces,
+) -> Vec<EndpointAgentRow> {
+    super::agent_sidebar::collapse_agent_spaces(
+        rows,
+        collapsed,
+        |row| row.endpoint_id.clone(),
+        |row| &mut row.agent,
+    )
 }
 
 fn agent_rows(

@@ -899,10 +899,17 @@ impl ClientShellState {
                 }))
             }
             KeybindAction::PreviousAgent | KeybindAction::NextAgent => {
-                let agents = super::agent_sidebar::ordered_agent_pane_ids(
+                let mut agents = super::agent_sidebar::ordered_agent_pane_ids(
                     snapshot,
                     self.config.agent_panel_sort,
                 );
+                let visible = super::agent_sidebar::visible_agent_pane_ids(
+                    snapshot,
+                    &self.config,
+                    &self.active_endpoint_id,
+                    &self.collapsed_agent_spaces,
+                );
+                agents.retain(|pane_id| visible.contains(pane_id));
                 if agents.is_empty() {
                     return None;
                 }

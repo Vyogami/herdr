@@ -172,10 +172,17 @@ impl ClientShellState {
         if let Some(reason) = fast_path_blocker {
             crate::render_prof::event(reason);
         }
-        let fast_path_area = fast_path_blocker.is_none().then(|| {
-            let (cols, rows) = self.last_composed_size.unwrap_or_default();
-            self.layout(cols, rows).pane_surface
-        });
+        let (cols, rows) = self.last_composed_size.unwrap_or_default();
+        let layout_area = self.layout(cols, rows).pane_surface;
+        // The surface can lag a layout change (a tab appearing or disappearing moves the
+        // pane area by a row), so patch rows would land on the tab bar. Recompose instead.
+        let stale_geometry = self
+            .last_composed_pane_area
+            .is_some_and(|composed| composed != layout_area);
+        if stale_geometry && fast_path_blocker.is_none() {
+            crate::render_prof::event("client_surface_patch.fallback.layout_mismatch");
+        }
+        let fast_path_area = (fast_path_blocker.is_none() && !stale_geometry).then_some(layout_area);
         let composed_patch = fast_path_area.map(|area| ClientComposedSurfacePatch {
             rows: patch
                 .rows

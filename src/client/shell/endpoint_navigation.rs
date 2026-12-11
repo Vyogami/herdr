@@ -81,6 +81,28 @@ impl ClientShellState {
         true
     }
 
+    /// A click on a space header in the Agents list folds or unfolds that space.
+    pub(super) fn handle_agent_space_click(
+        &mut self,
+        point: (u16, u16),
+        outcome: &mut ClientShellInput,
+    ) -> bool {
+        let Some(key) = self
+            .hits
+            .agent_spaces
+            .iter()
+            .find(|(rect, _, _)| super::contains(*rect, point))
+            .map(|(_, endpoint_id, workspace_id)| (endpoint_id.clone(), workspace_id.clone()))
+        else {
+            return false;
+        };
+        if !self.collapsed_agent_spaces.remove(&key) {
+            self.collapsed_agent_spaces.insert(key);
+        }
+        outcome.repaint = true;
+        true
+    }
+
     pub(super) fn handle_endpoint_agent_click(
         &mut self,
         point: (u16, u16),
@@ -170,11 +192,17 @@ impl ClientShellState {
             action,
             KeybindAction::PreviousAgent | KeybindAction::NextAgent | KeybindAction::FocusAgent(_)
         ) {
-            let agents = super::aggregate_navigation::online_agent_targets(
+            let mut agents = super::aggregate_navigation::online_agent_targets(
                 &self.endpoints,
                 &self.active_endpoint_id,
                 self.config.agent_panel_sort,
             );
+            if !self.collapsed_agent_spaces.is_empty() {
+                let visible = self.visible_endpoint_agents();
+                agents.retain(|target| {
+                    visible.contains(&(target.endpoint_id.clone(), target.pane_id.clone()))
+                });
+            }
             if agents.is_empty() {
                 return true;
             }

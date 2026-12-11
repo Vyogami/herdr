@@ -992,6 +992,15 @@ pub struct UiConfig {
     pub tab_active_fg: String,
     /// Inactive tab text colour (hex or named); empty keeps the theme default.
     pub tab_inactive_fg: String,
+    /// Icon drawn in place of the status dot for tabs with no agent session; empty keeps the dot.
+    pub tab_no_agent_icon: String,
+    /// Glyph for the tab-scroll arrows when tabs overflow; empty keeps "<" and ">".
+    pub tab_scroll_left_icon: String,
+    pub tab_scroll_right_icon: String,
+    /// Text removed from the start of tab labels (first match wins). Default: none.
+    pub tab_strip_prefixes: Vec<String>,
+    /// Text removed from the end of tab labels (first match wins). Default: none.
+    pub tab_strip_suffixes: Vec<String>,
     /// Desktop tab row placement. Default: top.
     pub tab_bar_position: TabBarPositionConfig,
     /// Ordered entries shown at the right edge of the desktop tab row. Empty by default.
@@ -1234,6 +1243,11 @@ impl Default for UiConfig {
             tab_gap: 1,
             tab_active_fg: String::new(),
             tab_inactive_fg: String::new(),
+            tab_no_agent_icon: String::new(),
+            tab_scroll_left_icon: String::new(),
+            tab_scroll_right_icon: String::new(),
+            tab_strip_prefixes: Vec::new(),
+            tab_strip_suffixes: Vec::new(),
             tab_bar_position: TabBarPositionConfig::Top,
             tab_bar_right: Vec::new(),
             tab_bar_right_separator: " ".into(),

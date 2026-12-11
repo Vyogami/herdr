@@ -1682,3 +1682,143 @@ fn semantic_notifications_use_client_policy_and_stable_navigation_targets() {
     assert!(state.visible_notification.is_none());
     assert_eq!(state.pending_notifications.len(), 1);
 }
+
+fn frame_text(frame: &crate::client::frame_output::ComposedFrame) -> String {
+    frame
+        .cells
+        .chunks(frame.width as usize)
+        .map(|row| {
+            row.iter()
+                .map(|cell| cell.symbol.as_str())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn space_collapse_state() -> (ClientShellState, String) {
+    let mut projected = snapshot();
+    let space = projected.workspaces[0].label.clone();
+    let mut second_pane = projected.panes[0].clone();
+    second_pane.pane_id = "pane_2".into();
+    second_pane.focused = false;
+    projected.panes.push(second_pane);
+    let agent = |pane: &str, name: &str, kind: &str, focused: bool| ClientShellAgent {
+        pane_id: pane.into(),
+        workspace_id: "ws_1".into(),
+        tab_id: "tab_1".into(),
+        name: Some(name.into()),
+        display_agent: None,
+        agent: Some(kind.into()),
+        title: None,
+        terminal_title: None,
+        terminal_title_stripped: None,
+        agent_status: AgentStatus::Idle,
+        state_change_seq: 1,
+        state_labels: Vec::new(),
+        tokens: Vec::new(),
+        focused,
+    };
+    projected.agents = vec![
+        agent("pane_1", "alpha-agent", "pi", true),
+        agent("pane_2", "bravo-agent", "claude", false),
+    ];
+    let mut config = Config::default();
+    config.ui.sidebar.agents.rows = vec![vec![
+        crate::config::AgentSidebarToken::StateIcon,
+        crate::config::AgentSidebarToken::Agent,
+    ]];
+    // Only the first agent of a space carries the header line, like the agent-tree plugin.
+    config.ui.sidebar.agents.rows_by_agent.insert(
+        "pi".into(),
+        vec![
+            vec![crate::config::AgentSidebarToken::Workspace],
+            vec![
+                crate::config::AgentSidebarToken::StateIcon,
+                crate::config::AgentSidebarToken::Agent,
+            ],
+        ],
+    );
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
+    state.set_snapshot(Box::new(projected));
+    state.set_pane_surface(surface());
+    (state, space)
+}
+
+fn left_click(state: &mut ClientShellState, rect: ratatui::layout::Rect) -> ClientShellInput {
+    state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: rect.x,
+        row: rect.y,
+        modifiers: KeyModifiers::empty(),
+    })])
+}
+
+#[test]
+fn clicking_an_agent_space_header_folds_and_unfolds_its_agents() {
+    let (mut state, _) = space_collapse_state();
+    let text = frame_text(&state.compose(106, 30).expect("frame"));
+    assert!(text.contains("alpha-agent") && text.contains("bravo-agent"), "{text}");
+    assert_eq!(state.hits.agent_spaces.len(), 1);
+
+    let header = state.hits.agent_spaces[0].0;
+    let fold = left_click(&mut state, header);
+    assert!(fold.actions.is_empty(), "a header click must not focus a pane");
+    assert!(fold.repaint);
+    let text = frame_text(&state.compose(106, 30).expect("frame"));
+    assert!(!text.contains("alpha-agent") && !text.contains("bravo-agent"), "{text}");
+    assert_eq!(state.hits.agent_spaces.len(), 1);
+    assert!(state.hits.agents.first().is_some_and(|(_, pane)| pane == "pane_1"));
+
+    let header = state.hits.agent_spaces[0].0;
+    left_click(&mut state, header);
+    let text = frame_text(&state.compose(106, 30).expect("frame"));
+    assert!(text.contains("alpha-agent") && text.contains("bravo-agent"), "{text}");
+}
+
+#[test]
+fn collapsed_space_without_a_header_row_stays_open() {
+    let (mut state, _) = space_collapse_state();
+    let mut projected = state.snapshot.clone().expect("snapshot");
+    projected.agents.remove(0);
+    state.set_snapshot(projected);
+    state
+        .collapsed_agent_spaces
+        .insert((ClientEndpointId::Local, "ws_1".into()));
+    let text = frame_text(&state.compose(106, 30).expect("frame"));
+    assert!(text.contains("bravo-agent"), "{text}");
+    assert!(state.hits.agent_spaces.is_empty());
+}
+
+#[test]
+fn next_agent_skips_agents_hidden_in_a_collapsed_space() {
+    let (mut state, _) = space_collapse_state();
+    state.compose(106, 30).expect("frame");
+    let header = state.hits.agent_spaces[0].0;
+    left_click(&mut state, header);
+    state.compose(106, 30).expect("frame");
+
+    let mut next = ClientShellInput::default();
+    state.record_binding(
+        crate::input::KeybindMatch::Action(crate::input::KeybindAction::NextAgent),
+        &mut next,
+    );
+    let [ClientShellAction::Endpoint { request, .. }] = &next.actions[..] else {
+        panic!("next agent should use endpoint API");
+    };
+    assert!(matches!(
+        &request.method,
+        crate::api::schema::Method::PaneFocus(target) if target.pane_id == "pane_1"
+    ));
+}
+
+#[test]
+fn iconless_single_line_agent_label_is_not_a_space_header() {
+    let (mut state, _) = space_collapse_state();
+    let mut projected = state.snapshot.clone().expect("snapshot");
+    projected.agents[0].agent = Some("claude".into());
+    state.set_snapshot(projected);
+    state.config.agents.rows = vec![vec![crate::config::AgentSidebarToken::Agent]];
+    state.compose(106, 30).expect("frame");
+    assert!(state.hits.agent_spaces.is_empty());
+}

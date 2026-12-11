@@ -154,6 +154,11 @@ impl ClientShellConfig {
             tab_gap: config.ui.tab_gap.max(1),
             tab_active_fg: optional_color(&config.ui.tab_active_fg),
             tab_inactive_fg: optional_color(&config.ui.tab_inactive_fg),
+            tab_no_agent_icon: config.ui.tab_no_agent_icon.clone(),
+            tab_scroll_left_icon: config.ui.tab_scroll_left_icon.clone(),
+            tab_scroll_right_icon: config.ui.tab_scroll_right_icon.clone(),
+            tab_strip_prefixes: config.ui.tab_strip_prefixes.clone(),
+            tab_strip_suffixes: config.ui.tab_strip_suffixes.clone(),
             spaces: config.ui.sidebar.spaces.clone(),
             agents: config.ui.sidebar.agents.clone(),
             agent_panel_sort: config.ui.agent_panel_sort,
@@ -386,6 +391,11 @@ impl ClientShellConfig {
                 self.tab_gap = ui.tab_gap.max(1);
                 self.tab_active_fg = optional_color(&ui.tab_active_fg);
                 self.tab_inactive_fg = optional_color(&ui.tab_inactive_fg);
+                self.tab_no_agent_icon = ui.tab_no_agent_icon.clone();
+                self.tab_scroll_left_icon = ui.tab_scroll_left_icon.clone();
+                self.tab_scroll_right_icon = ui.tab_scroll_right_icon.clone();
+                self.tab_strip_prefixes = ui.tab_strip_prefixes.clone();
+                self.tab_strip_suffixes = ui.tab_strip_suffixes.clone();
                 self.spaces = ui.sidebar.spaces.clone();
                 self.agents = ui.sidebar.agents.clone();
                 self.agent_panel_sort = ui.agent_panel_sort;

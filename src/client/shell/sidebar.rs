@@ -388,11 +388,11 @@ pub(crate) fn render_sidebar(
             workspace_area.x,
             footer_y,
             workspace_area.width,
-            " new",
+            " \u{f0415}",
             Style::default().fg(palette.overlay0),
         );
         let attention = super::super::global_menu::global_menu_attention(snapshot);
-        let launcher_width = if attention { 8 } else { 6 }.min(workspace_area.width);
+        let launcher_width = if attention { 4 } else { 2 }.min(workspace_area.width);
         hits.global_launcher = Rect::new(
             workspace_area.right().saturating_sub(launcher_width),
             footer_y,
@@ -400,7 +400,7 @@ pub(crate) fn render_sidebar(
             1,
         );
         if attention {
-            let start_x = workspace_area.right().saturating_sub(6);
+            let start_x = workspace_area.right().saturating_sub(4);
             put_text(
                 buffer,
                 start_x,
@@ -415,8 +415,8 @@ pub(crate) fn render_sidebar(
                 buffer,
                 start_x.saturating_add(2),
                 footer_y,
-                4,
-                "menu",
+                2,
+                "\u{f035c}",
                 Style::default().fg(palette.overlay0),
             );
         } else {
@@ -424,7 +424,7 @@ pub(crate) fn render_sidebar(
                 buffer,
                 workspace_area,
                 footer_y,
-                "menu",
+                "\u{f035c}",
                 Style::default().fg(palette.overlay0),
             );
         }
@@ -435,6 +435,8 @@ pub(crate) fn render_sidebar(
         detail_area,
         snapshot,
         config,
+        state.active_endpoint_id,
+        state.collapsed_agent_spaces,
         state.agent_scroll,
         hits,
     );

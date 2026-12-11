@@ -328,6 +328,19 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # tab_active_fg = ""
 # tab_inactive_fg = ""
 
+# Icon shown instead of the status dot for tabs with no agent session.
+# Empty keeps the dot. Needs tab_status_dot = true.
+# tab_no_agent_icon = ""
+
+# Glyphs for the tab-scroll arrows shown when tabs overflow. Empty keeps "<" and ">".
+# With tab_flat the arrows also lose their background fill.
+# tab_scroll_left_icon = ""
+# tab_scroll_right_icon = ""
+
+# Text trimmed from the start or end of tab labels; the first match in each list wins.
+# tab_strip_prefixes = []
+# tab_strip_suffixes = [" - GitHub Copilot", " - GitHub"]
+
 # Desktop tab row placement: "top" or "bottom".
 # tab_bar_position = "top"
 

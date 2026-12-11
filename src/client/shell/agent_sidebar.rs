@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ratatui::{
     buffer::Buffer,
@@ -14,7 +14,78 @@ pub(super) struct AgentRow {
     pub(super) pane_id: String,
     pub(super) status: crate::api::schema::AgentStatus,
     pub(super) focused: bool,
+    pub(super) workspace_id: String,
+    /// True when the first line is a group header (no state icon), which a click can fold.
+    pub(super) has_header: bool,
     pub(super) rows: Vec<Vec<crate::ui::ResolvedToken>>,
+}
+
+pub(super) type CollapsedAgentSpaces = HashSet<(ClientEndpointId, String)>;
+
+fn is_header_line(tokens: &[crate::ui::ResolvedToken]) -> bool {
+    !tokens
+        .iter()
+        .any(|token| matches!(token.kind, crate::ui::ResolvedTokenKind::StateIcon))
+}
+
+/// Folds each collapsed space down to its header line. A space with no header row stays
+/// open, since nothing would be left to click.
+pub(super) fn collapse_agent_spaces<T>(
+    rows: Vec<T>,
+    collapsed: &CollapsedAgentSpaces,
+    endpoint_of: impl Fn(&T) -> ClientEndpointId,
+    row_of: impl Fn(&mut T) -> &mut AgentRow,
+) -> Vec<T> {
+    if collapsed.is_empty() {
+        return rows;
+    }
+    let mut rows = rows;
+    let mut folded = HashSet::new();
+    let mut hidden_focus = HashSet::new();
+    for row in &mut rows {
+        let key = (endpoint_of(row), row_of(row).workspace_id.clone());
+        if collapsed.contains(&key) && row_of(row).has_header {
+            folded.insert(key);
+        }
+    }
+    let mut out = Vec::with_capacity(rows.len());
+    let mut headed = HashSet::new();
+    for mut row in rows {
+        let key = (endpoint_of(&row), row_of(&mut row).workspace_id.clone());
+        if !folded.contains(&key) {
+            out.push(row);
+        } else if row_of(&mut row).has_header && headed.insert(key.clone()) {
+            row_of(&mut row).rows.truncate(1);
+            out.push(row);
+        } else if row_of(&mut row).focused {
+            hidden_focus.insert(key);
+        }
+    }
+    for row in &mut out {
+        let key = (endpoint_of(row), row_of(row).workspace_id.clone());
+        if hidden_focus.contains(&key) {
+            row_of(row).focused = true;
+        }
+    }
+    out
+}
+
+/// Pane ids that are still listed once collapsed spaces are folded.
+pub(super) fn visible_agent_pane_ids(
+    snapshot: &ClientShellSnapshot,
+    config: &ClientShellConfig,
+    endpoint_id: &ClientEndpointId,
+    collapsed: &CollapsedAgentSpaces,
+) -> HashSet<String> {
+    collapse_agent_spaces(
+        agent_rows(snapshot, config, None),
+        collapsed,
+        |_| endpoint_id.clone(),
+        |row| row,
+    )
+    .into_iter()
+    .map(|row| row.pane_id)
+    .collect()
 }
 
 pub(super) fn ordered_agent_pane_ids(
@@ -54,6 +125,8 @@ pub(super) fn render_agent_panel(
     area: Rect,
     snapshot: &ClientShellSnapshot,
     config: &ClientShellConfig,
+    endpoint_id: &ClientEndpointId,
+    collapsed: &CollapsedAgentSpaces,
     agent_scroll: &mut usize,
     hits: &mut ShellHitMap,
 ) {
@@ -67,7 +140,12 @@ pub(super) fn render_agent_panel(
         return;
     }
 
-    let rows = agent_rows(snapshot, config, None);
+    let rows = collapse_agent_spaces(
+        agent_rows(snapshot, config, None),
+        collapsed,
+        |_| endpoint_id.clone(),
+        |row| row,
+    );
     render_agent_list(
         buffer,
         area,
@@ -81,10 +159,51 @@ pub(super) fn render_agent_panel(
         hits,
         |row| row.rows.len(),
         |buffer, rect, row, hits| {
+            push_space_hit(hits, rect, endpoint_id, row);
             hits.agents.push((rect, row.pane_id.clone()));
             render_agent_row(buffer, rect, row, config);
+            draw_space_chevron(buffer, rect, row, collapsed.contains(&(endpoint_id.clone(), row.workspace_id.clone())), config);
         },
     );
+}
+
+/// Fold indicator on the space header line.
+pub(super) fn draw_space_chevron(
+    buffer: &mut Buffer,
+    rect: Rect,
+    row: &AgentRow,
+    collapsed: bool,
+    config: &ClientShellConfig,
+) {
+    if !row.has_header || rect.height == 0 || rect.width < 6 {
+        return;
+    }
+    let glyph = if collapsed { "▸" } else { "▾" };
+    // Sit right after the header text instead of at the far edge.
+    let text_end = (rect.x..rect.right())
+        .rev()
+        .find(|x| buffer[(*x, rect.y)].symbol().trim() != "")
+        .map_or(rect.x, |x| x + 1);
+    let x = text_end.saturating_add(1);
+    if x + 1 >= rect.right() {
+        return;
+    }
+    buffer.set_string(x, rect.y, glyph, Style::default().fg(config.palette.overlay0));
+}
+
+pub(super) fn push_space_hit(
+    hits: &mut ShellHitMap,
+    rect: Rect,
+    endpoint_id: &ClientEndpointId,
+    row: &AgentRow,
+) {
+    if row.has_header && rect.height > 0 {
+        hits.agent_spaces.push((
+            Rect::new(rect.x, rect.y, rect.width, 1),
+            endpoint_id.clone(),
+            row.workspace_id.clone(),
+        ));
+    }
 }
 
 pub(super) fn render_agent_panel_header(
@@ -312,6 +431,9 @@ pub(super) fn agent_row(
         pane_id: agent.pane_id.clone(),
         status: agent.agent_status,
         focused: agent.focused,
+        workspace_id: agent.workspace_id.clone(),
+        // A lone iconless line is an ordinary agent label, not a space header.
+        has_header: rows.len() > 1 && rows.first().is_some_and(|line| is_header_line(line)),
         rows,
     })
 }
@@ -354,10 +476,7 @@ pub(super) fn render_agent_row(
     for (index, tokens) in rows.iter().take(rect.height as usize).enumerate() {
         // Only an icon-less first line (a group header) sits at column 1, so every
         // agent line lines up whether or not a header precedes it.
-        let has_icon = tokens
-            .iter()
-            .any(|token| matches!(token.kind, crate::ui::ResolvedTokenKind::StateIcon));
-        let indent = if index == 0 && !has_icon { 1 } else { 3 };
+        let indent = if index == 0 && is_header_line(tokens) { 1 } else { 3 };
         let mut spans = vec![ratatui::text::Span::raw(" ".repeat(indent))];
         spans.extend(crate::ui::resolved_token_spans(
             tokens,
